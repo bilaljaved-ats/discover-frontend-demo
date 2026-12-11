@@ -1,0 +1,4 @@
+{
+  "dataset": "bank",
+  "duckdb": "source.duckdb"
+}

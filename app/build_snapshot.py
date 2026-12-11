@@ -92,7 +92,10 @@ def overview(run: Path, report: dict) -> dict:
     }
 
 
-def process(run: Path) -> dict:
+HUB_EVENTS_PER_CASE = 500  # a "journey" this long is a hub everything links to (a branch, a clerk)
+
+
+def process(run: Path, focus: str | None = None) -> dict:
     pm = _first(run, "pm4py/with_dedupe.json", "pm4py/without_dedupe.json") or {}
     facts = (_load(run / "ir" / "process_facts.json") or {}).get("object_types") or {}
     po = _load(run / "_work" / "process_optimization" / "process_optimization.json") or {}
@@ -123,7 +126,9 @@ def process(run: Path) -> dict:
                 "exceptions": of.get("exceptions") or [],
             }
         )
-    objects.sort(key=lambda o: -(o["cases"] or 0))
+    # Hubs are not journeys: a branch "goes through" every customer's step. Leave them out.
+    objects = [o for o in objects if (o["events"] or 0) <= HUB_EVENTS_PER_CASE * max(1, o["cases"] or 0)]
+    objects.sort(key=lambda o: (o["name"] != focus, -(o["cases"] or 0)))
     return {
         "objects": objects,
         "metrics": metrics,
@@ -234,17 +239,46 @@ def semantica_graph(full: dict) -> dict:
     return {"nodes": nodes, "edges": edges}
 
 
-def build(dataset: str, runs: Path = RUNS) -> Path:
+def merge(*graphs: dict) -> dict:
+    """One graph from several runs' exports (the database's and its documents'), each node once."""
+    nodes, seen, edges, pairs = [], set(), [], set()
+    for g in graphs:
+        for n in g["nodes"]:
+            if n["id"] not in seen:
+                seen.add(n["id"])
+                nodes.append(n)
+        for e in g["edges"]:
+            key = (e["source"], e["target"], e["type"])
+            if key not in pairs:
+                pairs.add(key)
+                edges.append(e)
+    return {"nodes": nodes, "edges": edges}
+
+
+def documents(run: Path) -> list[dict]:
+    """The documents a Semantica documents run read: name and how many chunks it became."""
+    out = []
+    for n in graph(run)["nodes"]:
+        if n["type"] == "Document":
+            out.append({"id": n["id"], "name": n["label"]})
+    return out
+
+
+def build(
+    dataset: str, runs: Path = RUNS, docs: list[str] | None = None, name: str | None = None,
+    focus: str | None = None,
+) -> Path:
     run = Path(runs) / dataset
     report = _load(run / "run_report.json")
     if not report:
         raise SystemExit(f"no finished run at {run} - run `make discover-semantica` for it first")
     snap = {
         "overview": overview(run, report),
-        "process": process(run),
+        "process": process(run, focus),
         "rules": rules(run),
-        "context": graph(run),
+        "context": merge(graph(run), *(graph(Path(runs) / d) for d in docs or [])),
     }
+    snap["overview"]["documents"] = [x for d in docs or [] for x in documents(Path(runs) / d)]
     snap["graph"] = semantica_graph(snap["context"])
     ov = snap["overview"]
     ov["counts"] = {
@@ -259,11 +293,11 @@ def build(dataset: str, runs: Path = RUNS) -> Path:
         "classes": sum(n["type"] == "OntologyClass" for n in snap["graph"]["nodes"]),
         "bottlenecks": len(snap["process"]["bottlenecks"]),
     }
-    out = DATA / dataset
+    out = DATA / (name or dataset)
     out.mkdir(parents=True, exist_ok=True)
     (out / "snapshot.json").write_text(json.dumps(snap, default=str), encoding="utf-8")
     # The chat's SQL tool reads a local copy of the ingested data (gitignored: too big).
-    meta = {"dataset": dataset, "duckdb": None}
+    meta = {"dataset": name or dataset, "duckdb": None}
     if (run / "source.duckdb").exists():
         shutil.copy2(run / "source.duckdb", out / "source.duckdb")
         meta["duckdb"] = "source.duckdb"
@@ -275,8 +309,13 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--dataset", default="lendingclub_subset")
     ap.add_argument("--runs", default=str(RUNS), help="ascend-discovery's out/semantica folder")
+    ap.add_argument(
+        "--docs", action="append", default=[], help="a Semantica documents run to merge in"
+    )
+    ap.add_argument("--name", default=None, help="what the UI calls it (default: the dataset)")
+    ap.add_argument("--focus", default=None, help="the process (object type) the page opens on")
     args = ap.parse_args()
-    path = build(args.dataset, Path(args.runs))
+    path = build(args.dataset, Path(args.runs), args.docs, args.name, args.focus)
     print(f"wrote {path} ({path.stat().st_size // 1024} KB)")
 
 
