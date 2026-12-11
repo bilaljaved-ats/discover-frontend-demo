@@ -2,6 +2,5 @@
 .venv/
 __pycache__/
 *.pyc
-# the ingested data the chat's SQL tool reads: large, rebuilt by app/build_snapshot.py
-data/*/source.duckdb
 data/*/*.duckdb.wal
+sample_data/*.sqlite

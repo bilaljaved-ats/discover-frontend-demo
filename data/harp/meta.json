@@ -1,0 +1,4 @@
+{
+  "dataset": "harp",
+  "duckdb": "source.duckdb"
+}

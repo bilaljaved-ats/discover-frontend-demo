@@ -30,7 +30,10 @@ app = FastAPI(title="Ascend Discovery demo")
 
 
 def datasets() -> list[str]:
-    return sorted(p.parent.name for p in DATA.glob("*/snapshot.json"))
+    """Every packaged dataset; DEMO_DATASET (if set) first, so the page opens on it."""
+    names = sorted(p.parent.name for p in DATA.glob("*/snapshot.json"))
+    first = os.environ.get("DEMO_DATASET")
+    return sorted(names, key=lambda n: n != first) if first in names else names
 
 
 @cache
@@ -43,7 +46,10 @@ def snapshot(dataset: str) -> dict:
 
 @cache
 def agent(dataset: str):
-    from app.agent import Agent
+    try:  # python -m app.server
+        from app.agent import Agent
+    except ModuleNotFoundError:  # python app/server.py
+        from agent import Agent
 
     meta = json.loads((DATA / dataset / "meta.json").read_text(encoding="utf-8"))
     db = meta.get("duckdb")
@@ -95,11 +101,13 @@ app.mount("/vendor", StaticFiles(directory=WEB / "vendor"), name="vendor")
 @app.get("/{path:path}")
 def web(path: str):
     target = (WEB / path).resolve()
+    # The page changes while the demo is developed: never let a browser keep an old copy.
+    fresh = {"Cache-Control": "no-cache"}
     if path and target.is_file() and WEB in target.parents:
-        return FileResponse(target)
+        return FileResponse(target, headers=fresh)
     if Path(path).suffix:  # a missing file, not a page
         raise HTTPException(404)
-    return FileResponse(WEB / "index.html")
+    return FileResponse(WEB / "index.html", headers=fresh)
 
 
 def main() -> None:
