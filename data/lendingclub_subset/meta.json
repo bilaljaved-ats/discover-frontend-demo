@@ -1,0 +1,4 @@
+{
+  "dataset": "lendingclub_subset",
+  "duckdb": "source.duckdb"
+}
